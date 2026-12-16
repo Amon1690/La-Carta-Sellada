@@ -35,6 +35,38 @@ test('la reanudación conserva consumo incluso al agotarse el tiempo', () => {
   assert.equal(check(state(), diary(600)).investigacion.segundosDisponiblesHoy, 0);
 });
 
+test('descuenta el tiempo activo sin esperar al primer guardado', () => {
+  const journal = { ...diary(0), startedAt: '2026-12-15T23:05:00Z' };
+  const result = check(state(), journal).investigacion;
+  assert.equal(result.segundosDisponiblesHoy, 300);
+  assert.equal(result.segundosUsados, 300);
+  assert.equal(journal.budgetUsedSeconds, 0);
+});
+
+test('el primer tramo sin hora de inicio exige revisar el diario', () => {
+  for (const journal of [diary(0), { ...diary(0), startedAt: null }]) {
+    assert.throws(() => check(state(), journal), /Diario/);
+  }
+  assert.equal(check(state(), { ...diary(0), activeSince: null }).investigacion.segundosDisponiblesHoy, 600);
+  assert.equal(check(state()).investigacion.segundosDisponiblesHoy, 600);
+});
+
+test('solo suma el tramo activo tras reanudar, con tope diario', () => {
+  const journal = { ...diary(200), startedAt: '2026-12-15T23:00:00Z',
+    checkpointAt: '2026-12-15T23:03:20Z', activeSince: '2026-12-15T23:08:00Z' };
+  assert.equal(check(state(), journal).investigacion.segundosDisponiblesHoy, 280);
+  assert.equal(check(state(), { ...journal, budgetUsedSeconds: 550 }).investigacion.segundosUsados, 600);
+  assert.equal(check(state(), { ...journal, activeSince: null }).investigacion.segundosDisponiblesHoy, 400);
+  assert.equal(check(state(), { ...journal, status: 'complete' }).investigacion.segundosUsados, 200);
+  assert.equal(check({ ...state(), paused: true }, journal).investigacion.segundosDisponiblesHoy, 0);
+});
+
+test('fechas ambiguas o fuera de la jornada no conceden tiempo de investigación', () => {
+  for (const activeSince of ['inválida', '2026-12-15T23:05:00', '2026-12-15T22:59:59Z', '2026-12-15T23:11:00Z']) {
+    assert.throws(() => check(state(), { ...diary(0), activeSince }), /Diario/);
+  }
+});
+
 test('una tarea interrumpida precede al límite diario', () => {
   const s = state();
   s.starts = [{ day, id: 'otra' }, { day, id: 'primera' }];

@@ -16,17 +16,21 @@ Solo una petición explícita de **ciclo** o la tarea programada de este proyect
    créditos extra, recargas, reinicios, automatización de login ni cambios de autenticación.
 2. Trabaja con el coordinador `D:\Proyectos\La-Carta-Sellada` aunque el chat apunte a otra copia.
    Lee allí `AGENTS.md`, `docs/local-agent-runbook.md` y `docs/research-workflow.md`.
-   Para cada comando de estado usa ese directorio y su script absoluto
-   `tools/agents/local.cjs`. Limita `CARTA_AGENT_STATE_ROOT` al proceso del comando de estado
-   si necesitas fijarlo al coordinador. Nunca lo exportes a la sesión que lanza pruebas.
+   Invoca desde cualquier copia `node D:/Proyectos/La-Carta-Sellada/tools/agents/local.cjs`
+   seguido del comando de estado. Usa un proceso sin `CARTA_AGENT_STATE_ROOT`. Nunca
+   exportes esa variable a la sesión que lanza pruebas ni uses una cola de otra copia.
    Antes de cada prueba comprueba que la variable esté ausente en su proceso, incluso como
    cadena vacía. Si la hereda, `test:workflow` puede escribir datos ficticios en la cola real.
    Si falta `.agent-runtime/local-state.json`, detente sin crear una cola. Comprueba `status`.
    Si hay pausa o error conserva el estado y termina.
 3. En **diagnóstico** resume el estado local y termina. Puedes usar `node scripts/estado.cjs`
-   desde el directorio de esta skill si tienes la copia revisada en disco. En su defecto lee
-   el estado, el diario de Madrid y las propuestas del coordinador. Sin fetch, red de investigación,
-   reservas, cambios de archivos, publicaciones ni subagentes. Una previsión local no autoriza trabajo.
+   desde la copia de la skill que coincida con la revisión indicada. En su defecto lee
+   el estado, el diario de Madrid y las propuestas del coordinador. Suma al consumo guardado
+   únicamente el tramo aún activo desde `activeSince`, con un tope diario de 600 segundos.
+   Un valor `null` indica que se detuvo. En un primer tramo antiguo sin consumo guardado,
+   interrupción ni marca de actividad, usa `startedAt`. Si falta o es dudoso, pide revisar
+   el diario. Sin fetch, red de investigación, reservas, cambios de archivos, publicaciones
+   ni subagentes. Una previsión local no autoriza trabajo.
 
 ## Ciclo
 
@@ -53,10 +57,14 @@ Solo una petición explícita de **ciclo** o la tarea programada de este proyect
 Consulta `.agent-runtime/research/AAAA-MM-DD.json` de Europe/Madrid. Si hoy está completo
 o consumió 600 segundos, omite la investigación. Conserva los diarios ilegibles o ambiguos
 para revisión. En el primer ciclo disponible retoma primero el informe incompleto.
-Registra hoy `status: in-progress`, `budgetUsedSeconds`, hora de inicio y, si procede,
-`resumedFrom` antes de delegar. Cuenta el tiempo ya invertido tras cortes. Fija un fin
-para todo el equipo con el saldo de hoy, incluido el cierre. Actualiza ambos diarios al
-guardar y cerrar, sin reiniciar el presupuesto ni empezar otro estudio tras reanudar.
+Antes de delegar registra hoy `status: in-progress`, `startedAt`, `budgetUsedSeconds`
+ya consumidos, `activeSince` con el inicio de este tramo en ISO UTC y, si procede, `resumedFrom`.
+Fija un único plazo para todo el equipo, incluido el cierre. Al guardar, suma una sola vez
+los segundos del tramo al consumo de hoy y escribe `checkpointAt`. Si continúas, actualiza
+`activeSince` a ese mismo instante. Al detenerte, pausar o cerrar, déjalo en `null`.
+Tras un corte recupera el consumo verificable hasta la interrupción. Nunca cobres tiempo
+apagado ni concedas tiempo incierto. Conserva el diario para revisión si no se puede
+reconciliar. Actualiza ambos diarios sin reiniciar el presupuesto ni abrir un segundo estudio.
 
 Encarga a `investigacion_vtt` una duda útil con la base, fecha, límite y estudios anteriores.
 Si queda pendiente la comparación de funciones con otros VTT, priorízala sobre repetir estudios

@@ -30,6 +30,14 @@ infraestructura. Se revisan por separado y su integración sigue siendo humana.
    `.agent-runtime/research/AAAA-MM-DD.json` para la fecha Europe/Madrid. Un diario
    completo evita repetir investigación ese día. Registrar en el diario de hoy
    `budgetUsedSeconds` y, si se retoma otro informe, `resumedFrom` antes de trabajar.
+   Conserva `startedAt` como inicio original. Anota en `activeSince` el comienzo UTC
+   del tramo actual. Al guardar suma ese tramo una sola vez, registra `checkpointAt`
+   y usa ese mismo instante como nuevo `activeSince` si la investigación continúa.
+   Si se detiene o se completa, usa `activeSince: null`. Tras un corte, reconcilia
+   el tiempo trabajado antes de reanudar. Si hay dudas conserva el diario y espera.
+   Los diarios antiguos sin marca activa conservan el consumo guardado. Para el
+   primer tramo sin guardar se usa `startedAt` si no consta una interrupción.
+   Si se desconoce ese inicio, revisa el diario antes de calcular el saldo.
    Reanudar primero el informe incompleto y actualizar ambos diarios con tiempo
    consumido, resultado y siguiente paso: no abrir un segundo presupuesto de diez
    minutos al terminar el informe heredado. Si hoy ya consumió 600 segundos, no

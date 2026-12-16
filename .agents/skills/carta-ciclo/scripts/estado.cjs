@@ -1,8 +1,35 @@
 // Diagnóstico local. Solo el coordinador puede reservar con local.cjs next.
 const fs = require('node:fs');
 const path = require('node:path');
-const root = path.resolve('D:/Proyectos/La-Carta-Sellada');
-const { run, nextTask, dayInMadrid } = require(path.join(root, 'tools/agents/local.cjs'));
+const { coordinatorRoot, run, nextTask, dayInMadrid } = require('../../../../tools/agents/local.cjs');
+
+const DAILY_SECONDS = 600;
+
+function researchTime(journal, now, paused) {
+  const saved = journal?.budgetUsedSeconds ?? 0;
+  if (paused || journal?.status === 'complete' || saved >= DAILY_SECONDS) {
+    return { segundosUsados: saved, segundosDisponiblesHoy: 0 };
+  }
+
+  if (!journal) return { segundosUsados: 0, segundosDisponiblesHoy: DAILY_SECONDS };
+
+  // Los diarios anteriores solo permiten deducir el inicio del primer tramo.
+  // Un checkpoint, una pausa o un corte no demuestran actividad posterior.
+  const first = journal.activeSince === undefined && !journal.interruption && !saved && !journal.checkpointAt;
+  const since = first ? journal.startedAt : journal.activeSince;
+  let elapsed = 0;
+  if (first || since != null) {
+    const start = new Date(since);
+    if (typeof since !== 'string' || !/T.+(?:Z|[+-]\d\d:\d\d)$/.test(since) ||
+        !Number.isFinite(start.getTime()) || start > now || dayInMadrid(start) !== journal.date ||
+        (journal.checkpointAt && !(start >= new Date(journal.checkpointAt)))) {
+      throw new Error('Diario de hoy incoherente. Revisa el inicio del tramo activo.');
+    }
+    elapsed = Math.ceil((now - start) / 1000);
+  }
+  const used = Math.min(DAILY_SECONDS, saved + elapsed);
+  return { segundosUsados: used, segundosDisponiblesHoy: DAILY_SECONDS - used };
+}
 
 function summarize(state, backlog, journal, proposals, now) {
   const day = dayInMadrid(now);
@@ -18,7 +45,6 @@ function summarize(state, backlog, journal, proposals, now) {
   }
   // nextTask modifica su argumento. No ejecutar el comando next ni persistir la copia.
   const forecast = nextTask(structuredClone(state), backlog, now);
-  const used = journal?.budgetUsedSeconds ?? 0;
   return {
     fechaMadrid: day,
     pausa: state.paused,
@@ -27,15 +53,15 @@ function summarize(state, backlog, journal, proposals, now) {
     previsionLocalSinReserva: { accion: forecast.action, id: forecast.task?.id ?? null },
     investigacion: {
       estado: journal?.status ?? 'sin diario de hoy',
-      segundosUsados: used,
-      segundosDisponiblesHoy: state.paused || journal?.status === 'complete' ? 0 : Math.max(0, 600 - used),
+      segundosGuardados: journal?.budgetUsedSeconds ?? 0,
+      ...researchTime(journal, now, state.paused),
       reanudadoDe: journal?.resumedFrom ?? null,
     },
     propuestasPendientes: ids,
   };
 }
 
-function readJson(file, fallback) {
+function readJson(root, file, fallback) {
   try {
     const data = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8').replace(/^\uFEFF/, ''));
     if (data === null) throw new Error('Contenido nulo');
@@ -47,17 +73,11 @@ function readJson(file, fallback) {
 }
 
 function report(now = new Date()) {
-  const configured = process.env.CARTA_AGENT_STATE_ROOT;
-  if (configured && path.relative(root, path.resolve(configured)) !== '') {
-    throw new Error('CARTA_AGENT_STATE_ROOT apunta a otra copia. Usa el coordinador.');
-  }
-  if (!fs.existsSync(path.join(root, '.agent-runtime/local-state.json'))) {
-    throw new Error('Falta el estado del coordinador. No se creará una cola nueva.');
-  }
+  const root = coordinatorRoot();
   const state = run(['status'], root, root);
-  const backlog = readJson('.github/agents/backlog.json');
-  const journal = readJson(`.agent-runtime/research/${dayInMadrid(now)}.json`, null);
-  const proposals = readJson('.agent-runtime/proposals.json', { proposals: [] });
+  const backlog = readJson(root, '.github/agents/backlog.json');
+  const journal = readJson(root, `.agent-runtime/research/${dayInMadrid(now)}.json`, null);
+  const proposals = readJson(root, '.agent-runtime/proposals.json', { proposals: [] });
   return summarize(state, backlog, journal, proposals, now);
 }
 

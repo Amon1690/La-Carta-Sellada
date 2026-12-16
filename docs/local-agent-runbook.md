@@ -4,12 +4,15 @@ Este es un trabajo local de mantenimiento con la cuota incluida de ChatGPT.
 No uses API, claves, créditos comprados, recargas ni reinicios de cuota. No
 automatices autenticación. Cuando falte sesión o cuota, espera y conserva estado.
 
-El checkout coordinador es `D:\Proyectos\La-Carta-Sellada`. Ejecuta allí los
-comandos de estado. Si trabajas en otro worktree, fija en esa sesión
-`$env:CARTA_AGENT_STATE_ROOT = 'D:\Proyectos\La-Carta-Sellada'` antes de usar los
-comandos, o invoca el script del coordinador por su ruta absoluta. Nunca crees
-una segunda cola en el worktree. Guarda checkpoints también al alcanzar unos
-25 minutos de ejecución y devuelve el control para continuar en otro ciclo.
+El coordinador es `D:\Proyectos\La-Carta-Sellada`. Desde cualquier copia usa
+`node D:/Proyectos/La-Carta-Sellada/tools/agents/local.cjs status` y sustituye
+`status` por la operación necesaria. Los comandos de esta versión detectan la
+copia principal de los worktrees de Git. Si falta su estado, detente y recupéralo.
+No inicialices otra cola. Evita definir `CARTA_AGENT_STATE_ROOT` en la sesión.
+Si se proporciona al comando debe identificar al coordinador. Las pruebas se
+ejecutan en un proceso separado sin esa variable, incluso en copias antiguas.
+Guarda checkpoints también al alcanzar unos 25 minutos de ejecución y devuelve
+el control para continuar en otro ciclo.
 
 ## Al comenzar cada ejecución
 

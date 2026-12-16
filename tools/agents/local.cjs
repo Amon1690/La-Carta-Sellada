@@ -93,7 +93,28 @@ function saveState(directory, state) {
   fs.renameSync(temporary, path.join(directory, 'local-state.json'));
 }
 
-function run(args, root = ROOT, stateRoot = process.env.CARTA_AGENT_STATE_ROOT ?? root) {
+// Git enumera primero la copia principal. Una ruta heredada no debe poder
+// seleccionar otra cola ni una copia sin estado arrancar una cola nueva.
+function coordinatorRoot() {
+  const paths = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
+    cwd: ROOT, encoding: 'utf8',
+  }).split('\0').filter(line => line.startsWith('worktree ')).map(line => path.resolve(line.slice(9)));
+  if (!paths.some(dir => path.relative(ROOT, dir) === '')) {
+    throw new Error('No se pudo identificar la copia principal de este repositorio.');
+  }
+  const main = paths[0];
+  const configured = process.env.CARTA_AGENT_STATE_ROOT;
+  if (configured !== undefined && (!configured.trim() || path.relative(main, path.resolve(configured)) !== '')) {
+    throw new Error('CARTA_AGENT_STATE_ROOT debe apuntar al coordinador de este repositorio.');
+  }
+  if (!fs.statSync(path.join(main, '.agent-runtime/local-state.json'), { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('Falta el estado del coordinador. No se creará una segunda cola.');
+  }
+  return main;
+}
+
+// Una raíz explícita (p. ej. un directorio de prueba) nunca hereda el estado del proceso.
+function run(args, root = coordinatorRoot(), stateRoot = root) {
   const [command = 'status', id, value, note] = args;
   const directory = path.join(path.resolve(stateRoot), '.agent-runtime');
   if (command === 'status') return loadState(directory);
@@ -125,4 +146,4 @@ if (require.main === module) {
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }
 
-module.exports = { loadState, nextTask, checkpoint, finish, run, dayInMadrid };
+module.exports = { coordinatorRoot, loadState, nextTask, checkpoint, finish, run, dayInMadrid };

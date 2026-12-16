@@ -7,7 +7,9 @@ incluidos archivos nuevos. Verifica ese cambio sin editar fuentes, pruebas, conf
 Comunica al coordinador el inicio y cierre de cada etapa para sus checkpoints. Respeta las pausas.
 Aísla las pruebas de la cola real. En un proceso de pruebas independiente excluye la variable
 CARTA_AGENT_STATE_ROOT del entorno y confirma que no existe antes de ejecutar npm. Dejarla
-vacía tampoco es seguro. test:workflow debe usar exclusivamente sus carpetas temporales.
+vacía tampoco es seguro. test:workflow solo puede escribir en sus carpetas temporales.
+Comprueba que local-state.json y task.json del coordinador no cambien durante las pruebas.
+Si cambian, detén la verificación y avisa sin sobrescribir datos ni atribuirles un origen supuesto.
 Si no puedes garantizar el aislamiento, detente e informa al coordinador.
 Ejecuta en orden npm run test:tools, npm run test:workflow, npm run validate:data,
 npm run build y npm run test:ci. Añade regresiones pertinentes y test:server si afecta al servidor.
