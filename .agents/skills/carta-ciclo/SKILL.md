@@ -17,7 +17,10 @@ Solo una petición explícita de **ciclo** o la tarea programada de este proyect
 2. Trabaja con el coordinador `D:\Proyectos\La-Carta-Sellada` aunque el chat apunte a otra copia.
    Lee allí `AGENTS.md`, `docs/local-agent-runbook.md` y `docs/research-workflow.md`.
    Para cada comando de estado usa ese directorio y su script absoluto
-   `tools/agents/local.cjs` con `CARTA_AGENT_STATE_ROOT` fijado al coordinador en ese proceso.
+   `tools/agents/local.cjs`. Limita `CARTA_AGENT_STATE_ROOT` al proceso del comando de estado
+   si necesitas fijarlo al coordinador. Nunca lo exportes a la sesión que lanza pruebas.
+   Antes de cada prueba comprueba que la variable esté ausente en su proceso, incluso como
+   cadena vacía. Si la hereda, `test:workflow` puede escribir datos ficticios en la cola real.
    Si falta `.agent-runtime/local-state.json`, detente sin crear una cola. Comprueba `status`.
    Si hay pausa o error conserva el estado y termina.
 3. En **diagnóstico** resume el estado local y termina. Puedes usar `node scripts/estado.cjs`
