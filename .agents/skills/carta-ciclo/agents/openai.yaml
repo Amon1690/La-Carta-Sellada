@@ -1,0 +1,6 @@
+interface:
+  display_name: "La Carta Sellada"
+  short_description: "Consulta la cola y coordina al equipo del proyecto"
+  default_prompt: "Usa $carta-ciclo en modo diagnóstico para resumir la cola y la investigación de hoy."
+policy:
+  allow_implicit_invocation: false
