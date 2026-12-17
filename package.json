@@ -9,7 +9,7 @@
     "test": "ng test",
     "test:ci": "node node_modules/@angular/cli/bin/ng.js test --watch=false --browsers=ChromeHeadlessCI --karma-config=karma.conf.cjs",
     "test:tools": "node --test tools/validate-data.test.mjs",
-    "test:workflow": "node --test tools/agents/workflow.test.cjs",
+    "test:workflow": "node --test tools/agents/workflow.test.cjs .agents/skills/carta-ciclo/scripts/estado.test.cjs",
     "agents:status": "node tools/agents/local.cjs status",
     "agents:next": "node tools/agents/local.cjs next",
     "agents:pause": "node tools/agents/local.cjs pause",

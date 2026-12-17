@@ -69,13 +69,19 @@ permite `-WhatIf`. No cambia tareas de Windows, registro, suspensión o permisos
 ## Pausar y reanudar
 
 Pausa la automatización desde Programadas para detener nuevas revisiones. Para
-una pausa del proyecto que también respeta una ejecución iniciada:
+una ejecución ya iniciada, elige una sola operación en la tabla. Estas rutas
+funcionan desde cualquier copia, incluidas las anteriores a esta corrección.
 
-```sh
-npm run agents:pause
-npm run agents:resume
-npm run agents:status
-```
+| Operación | Comando |
+| --- | --- |
+| Pausar | `node D:/Proyectos/La-Carta-Sellada/tools/agents/local.cjs pause` |
+| Consultar | `node D:/Proyectos/La-Carta-Sellada/tools/agents/local.cjs status` |
+| Reanudar | `node D:/Proyectos/La-Carta-Sellada/tools/agents/local.cjs resume` |
+
+Los comandos `npm run agents:pause`, `agents:status` y `agents:resume` de esta
+versión también resuelven la copia principal en worktrees enlazados. Deja
+`CARTA_AGENT_STATE_ROOT` fuera del entorno, en particular al ejecutar pruebas.
+Si falta el estado de la copia principal, recupera el original antes de continuar.
 
 La pausa se comprueba al principio de cada etapa; no interrumpe por la fuerza un
 comando ya iniciado. Si quieres parar inmediatamente, detén la ejecución activa

@@ -27,9 +27,14 @@ node .agents/skills/carta-ciclo/scripts/estado.cjs
 node --test .agents/skills/carta-ciclo/scripts/estado.test.cjs
 ```
 
-La previsión aplica el selector existente a una copia en memoria. No comprueba Internet
-ni concede autorización. `agents:next` sí puede reservar trabajo. Para pausar o reanudar,
-sigue [las instrucciones del coordinador](agents-workflow.md#pausar-y-reanudar).
+La previsión aplica el selector a una copia en memoria. No comprueba Internet ni concede
+autorización. `agents:next` sí puede reservar trabajo. Para pausar, consultar o reanudar,
+usa [el script absoluto del coordinador](agents-workflow.md#pausar-y-reanudar) desde cualquier
+copia. Evita exportar `CARTA_AGENT_STATE_ROOT` al proceso de pruebas.
+
+El diagnóstico muestra por separado los segundos guardados y el consumo que incluye el
+tramo activo. Una pausa o un informe completo dejan el saldo disponible a cero. La suite
+`npm run test:workflow` incluye el diagnóstico y comprueba la pausa en un repositorio temporal.
 
 ## Dónde vive cada cosa
 
@@ -37,7 +42,7 @@ sigue [las instrucciones del coordinador](agents-workflow.md#pausar-y-reanudar).
 - El único estado operativo está en `D:\Proyectos\La-Carta-Sellada\.agent-runtime`.
   Conserva `local-state.json`, `task.json`, diarios, propuestas, borradores, checkpoints y evidencia.
   Un clon recupera las reglas. Para reanudar hace falta el estado privado de la máquina original.
-- Los perfiles antiguos de navegador y los informes horarios permanecen intactos.
+- Los registros históricos archivados tienen un inventario local de recuperación.
   Las nuevas pruebas usan perfiles temporales sintéticos. Guarda solo evidencia relevante en
   `.agent-runtime/evidence/ID/SHA-o-etapa/`. Evita archivos sueltos por cada hora sin cambios.
 - La antigua descripción del equipo en `development-team.json` es histórica. Su agenda pendiente
@@ -50,7 +55,8 @@ Usa la única tarea **Investigación y mejora local · La Carta Sellada**, con f
 y destino en este chat. Al actualizar la configuración del equipo, revisa y prueba primero el
 cambio. Sustituye `REVISION_VALIDADA` en la plantilla por el SHA completo del commit revisado.
 Comprueba que el coordinador lee la skill y los cuatro perfiles con `git show`. Conserva la
-referencia local mientras la tarea dependa de ella. Esta revisión fija solo las instrucciones
+referencia local mientras la tarea dependa de ella. Vuelve a leer la tarea guardada y comprueba
+que las tres referencias de la plantilla usan ese mismo SHA. Esta revisión fija solo las instrucciones
 del equipo. La base de desarrollo sigue siendo `origin/main` actualizada y verificada en cada ciclo.
 
 ```text

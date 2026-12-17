@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+// Los datos ficticios nunca deben compartir la cola de la sesión que lanzó las pruebas.
+delete process.env.CARTA_AGENT_STATE_ROOT;
 const { bootstrap } = require('./github.cjs');
 const { allowedPath, inspectChanges, readReview } = require('./policy.cjs');
 const { loadState, nextTask, checkpoint, finish, run, dayInMadrid } = require('./local.cjs');
@@ -128,6 +130,59 @@ test('un worktree usa la reserva del coordinador cuando se indica stateRoot', ()
   assert.equal(fs.existsSync(path.join(worktree, '.agent-runtime')), false);
   assert.equal(run(['status'], coordinator).starts.length, 1);
 })));
+
+test('la raíz de las pruebas ignora la variable de estado, incluso vacía', () => fixture((root) => fixture((other) => {
+  // El proceso hijo solo conoce rutas de prueba, incluso si se rompe el aislamiento.
+  const source = `
+    const { run } = require(process.argv[1]);
+    const root = process.argv[2];
+    run(['next'], root);
+    run(['pause'], root);
+  `;
+  for (const value of [other, '']) {
+    execFileSync(process.execPath, ['-e', source, path.join(__dirname, 'local.cjs'), root], {
+      cwd: other, env: { ...process.env, CARTA_AGENT_STATE_ROOT: value },
+    });
+    const isolated = loadState(path.join(root, '.agent-runtime'));
+    assert.equal(isolated.paused, true);
+    assert.equal(isolated.starts.length, 1);
+    assert.equal(fs.existsSync(path.join(other, '.agent-runtime')), false);
+    run(['resume'], root);
+  }
+})));
+
+test('la CLI usa la misma cola desde el worktree y rechaza destinos ambiguos', () => fixture((base) => {
+  const primary = path.join(base, 'principal');
+  const linked = path.join(base, 'otra copia');
+  const file = 'tools/agents/local.cjs';
+  const env = { ...process.env };
+  delete env.CARTA_AGENT_STATE_ROOT;
+  const git = (...args) => execFileSync('git', args, { cwd: primary, env, stdio: 'pipe' });
+  fs.mkdirSync(path.join(primary, 'tools/agents'), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, 'local.cjs'), path.join(primary, file));
+  git('init', '--quiet');
+  git('add', file);
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '-m', 'base');
+  git('worktree', 'add', '--quiet', '--detach', linked, 'HEAD');
+  const cli = (cwd, command, overrides = {}) => JSON.parse(execFileSync(process.execPath, [file, command], {
+    cwd, env: { ...env, ...overrides }, encoding: 'utf8', stdio: 'pipe',
+  }));
+  const stateDir = path.join(primary, '.agent-runtime');
+  assert.throws(() => cli(linked, 'pause'), /estado/i);
+  assert.equal(fs.existsSync(stateDir), false);
+  assert.equal(fs.existsSync(path.join(linked, '.agent-runtime')), false);
+  fs.mkdirSync(stateDir);
+  fs.writeFileSync(path.join(stateDir, 'local-state.json'), JSON.stringify(empty()));
+  assert.equal(cli(linked, 'pause').paused, true);
+  assert.equal(cli(primary, 'status').paused, true);
+  for (const wrong of [linked, '']) {
+    assert.throws(() => cli(linked, 'resume', { CARTA_AGENT_STATE_ROOT: wrong }), /CARTA_AGENT_STATE_ROOT/);
+  }
+  assert.equal(cli(linked, 'status', { CARTA_AGENT_STATE_ROOT: primary }).paused, true);
+  assert.equal(cli(linked, 'resume').paused, false);
+  assert.equal(cli(primary, 'status').paused, false);
+  assert.equal(fs.existsSync(path.join(linked, '.agent-runtime')), false);
+}));
 
 test('no se da por fusionada una tarea solo porque su rama exista', () => fixture((root) => {
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
