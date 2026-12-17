@@ -689,6 +689,27 @@ describe('Multiselección de fichas en VTT', () => {
     map.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Delete' }));
     expect(view.attackingId()).toBeUndefined(); expect(board.selectedTokenIds()).toEqual([]); expect(board.tokens().length).toBe(3);
   });
+  it('oculta la regla sobre la niebla al previsualizar y recupera la medida al volver a dirección', () => {
+    const view = confirmedPreview();
+    view.setMode('fog');
+    rectangle(6 * GRID, 4 * GRID, 15 * GRID, 12 * GRID);
+    const saved = localStorage.getItem(key());
+    view.setMode('measure');
+    rectangle(3.5 * GRID, 2.5 * GRID, 11.5 * GRID, 8.5 * GRID);
+    const distance = map.querySelector('.measure-layer text')?.textContent;
+    expect(distance).toContain('10.0 casillas');
+
+    view.toggleVisionPreview();
+    fixture.detectChanges();
+    expect(map.querySelector('.vision-layer')).not.toBeNull();
+    expect(map.querySelector('.fog-rect')).not.toBeNull();
+    expect(map.querySelector('.measure-layer')).toBeNull();
+
+    view.toggleVisionPreview();
+    fixture.detectChanges();
+    expect(map.querySelector('.measure-layer text')?.textContent).toBe(distance);
+    expect(localStorage.getItem(key())).toBe(saved);
+  });
   it('la exploración opaca prevalece aunque el director haya ocultado su capa de edición', () => {
     const view = confirmedPreview(); view.toggleLayer('fog');
     view.fogRects.set([{ id: 'unexplored', x: GRID * 2, y: GRID * 2, width: 5, height: 5 }]);

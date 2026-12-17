@@ -244,7 +244,7 @@
                 ></div>
               }
 
-              @if (measureLine(); as ruler) {
+              @if (!visionPreview() && measureLine(); as ruler) {
                 <svg class="measure-layer" [attr.viewBox]="'0 0 ' + mapWidth + ' ' + mapHeight" aria-hidden="true">
                   <line [attr.x1]="ruler.x1" [attr.y1]="ruler.y1" [attr.x2]="ruler.x2" [attr.y2]="ruler.y2"></line>
                   <circle [attr.cx]="ruler.x1" [attr.cy]="ruler.y1" r="7"></circle>
