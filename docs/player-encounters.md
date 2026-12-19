@@ -12,7 +12,16 @@ asignado recibe una imagen protegida. Los personajes incluidos en la lista activ
 comparten la unión de su visión; los que estén fuera conservan la vista individual.
 Cambiar de lista o sus integrantes actualiza esas imágenes. Los observadores
 ocultos no contribuyen y la exploración opaca sigue cubriendo el mapa.
+Si vinculas a un jugador después de compartir, comprueba que la ficha de su PJ
+esté en el mapa. Con el tablero abierto se actualizan las vistas cuando cambian
+las fichas. Si estaba cerrado, vuelve a abrirlo como director para que se
+actualicen. El jugador verá el encuentro en **Encuentros** sin recargar la página.
+Las partidas privadas siguen requiriendo que el director las comparta.
 **Dejar de compartir encuentro** retira la publicación.
+
+Fuera del combate, arrastra una ficha con **Seleccionar** o **Mover**.
+Con **Mover**, arrastra el fondo para desplazar el mapa. Al añadir una ficha
+se activa **Seleccionar** para que puedas colocarla enseguida.
 Mientras el tablero está abierto, todos los navegadores consultan cambios cada
 segundo. Las imágenes solo se descargan al cambiar la revisión del encuentro.
 El director recibe movimientos, ataques, turnos, niebla y cambios del tablero;

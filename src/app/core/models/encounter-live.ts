@@ -7,6 +7,8 @@ export interface LiveToken {
   conditions?: CombatCondition[]; side?: CombatSide;
 }
 export interface LiveBoardState {
+  /** Revisión de fichas usada para generar las vistas del encuentro compartido. */
+  publishedSheetRevision?: number;
   tokens: LiveToken[]; fogRects: { id: string; x: number; y: number; width: number; height: number }[];
   layers: { grid: boolean; fog: boolean; tokens: boolean; labels: boolean };
   vision?: BoardVisionState; combat?: unknown; activeTurnId?: string; zoom: number;

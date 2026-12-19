@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
-import { map, shareReplay, skip, switchMap } from 'rxjs';
+import { distinctUntilChanged, filter, map, shareReplay, skip, switchMap } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { Campaign } from '../../../../core/models/campaign';
@@ -182,6 +182,7 @@ export class VttBoard {
     this.vision().groups.find((group) => group.id === this.vision().activeGroupId)?.observerIds ?? []
   );
   protected visionStorageBlocked = false;
+  private unreadableBoard = false;
   protected readonly layers = signal<LayerState>({
     grid: false,
     fog: true,
@@ -379,6 +380,13 @@ export class VttBoard {
   private selectionStart?: { point: BoardPoint; previous: string[]; additive: boolean };
 
   protected readonly vm$ = this.route.paramMap.pipe(
+    // Angular actualiza la consulta antes que la ruta. Evita abrir la escena
+    // anterior con el grupo nuevo durante una navegación que cambia ambos.
+    switchMap(params => this.route.queryParamMap.pipe(
+      filter(() => ['campaignId', 'kind', 'entryId'].every(k => params.get(k) === this.route.snapshot.paramMap.get(k))),
+      distinctUntilChanged((a, b) => a.get('run') === b.get('run') && a.get('group') === b.get('group')),
+      map(() => params)
+    )),
     switchMap((params) => {
       const campaignId = params.get('campaignId') ?? '';
       const kind = (params.get('kind') ?? 'scene') as VttEntryKind;
@@ -399,14 +407,22 @@ export class VttBoard {
       error: () => this.combatMessage.set('No se pudo leer el compendio de conjuros. Completa los datos desde la ficha antes de resolver acciones.') });
     this.vm$.pipe(takeUntilDestroyed()).subscribe((vm) => {
       this.leaveSharedBoard();
+      clearInterval(this.syncTimer);
       this.closeTokenSheet();
       this.combatPanel?.close();
       this.cancelAttack();
-      this.visionPreview.set(false);
-      if (!vm) return;
       this.cancelInteraction();
+      this.visionPreview.set(false);
       this.mode.set('select'); this.doorHasWindow.set(false);
       this.selectedTokenIds.set([]);
+      this.measureLine.set(undefined); this.repositioning.set(false);
+      this.lastTokenClickId = this.doubleClickTokenId = undefined;
+      this.visionMessage.set(''); this.perceptionMessage.set(''); this.combatMessage.set('');
+      this.diceOpen.set(false); this.diceResult.set(''); this.tokenQuery.set('');
+      this.sidebarTab.set('tokens');
+      this.encounterShared.set(false); this.sharingReady.set(false); this.sharingMessage.set('');
+      this.storageKey = ''; this.currentCampaign = undefined; this.sharingEntry = undefined;
+      if (!vm) return;
       this.currentCampaign = vm.campaign;
       const runId = this.route.snapshot.queryParamMap.get('run');
       const groupId = this.route.snapshot.queryParamMap.get('group');
@@ -415,17 +431,15 @@ export class VttBoard {
       this.storageKey = `la-carta-sellada:vtt:${vm.campaign.id}:${vm.entry.kind}:${vm.entry.id}${runSuffix}`;
       this.sharingEntry = vm.entry;
       this.sharingRevision = 0; this.sharingDirty = false; this.pendingAck = undefined;
-      this.encounterShared.set(false); this.sharingReady.set(false); this.sharingMessage.set('');
       const sharingKey = this.storageKey, generation = ++this.sharingGeneration;
       if (this.publisher) void this.publisher.status(vm.campaign.id, sharingKey).then((status) => {
         if (generation !== this.sharingGeneration) return;
         this.acceptRemoteEncounter(status, true);
       }).catch(() => { if (generation === this.sharingGeneration) this.sharingMessage.set('No se pudo consultar si el encuentro está compartido. Recarga para reintentar.'); });
-      clearInterval(this.syncTimer);
       if (this.publisher) this.syncTimer = setInterval(() => void this.syncEncounter(), 1000);
       this.tokenChoices.set(this.buildTokenChoices(vm.campaign));
       const restored = this.loadState();
-      if (!restored && vm.entry.seedTokens?.length) {
+      if (!restored && !this.visionStorageBlocked && vm.entry.seedTokens?.length) {
         this.seedEncounterTokens(vm.entry.seedTokens);
       }
       if (!restored && !this.visionStorageBlocked && validGroup && runId) {
@@ -436,7 +450,10 @@ export class VttBoard {
           else this.visionMessage.set('Este encuentro no tiene condiciones de viaje confirmadas. Complétalas en Visión.');
         } catch { this.visionMessage.set('No se pudo leer el entorno del viaje. Se conserva el original; confirma las condiciones en Visión.'); }
       }
-      if (!restored) setTimeout(() => this.fitMap(), 0);
+      const epoch = this.syncEpoch;
+      if (!restored) setTimeout(() => {
+        if (epoch === this.syncEpoch && this.interactionPointerId === undefined && !this.encounterShared()) this.fitMap();
+      }, 0);
     });
     this.characterSheets.changes$.pipe(skip(1), takeUntilDestroyed()).subscribe(() => {
       if (this.currentCampaign) this.tokenChoices.set(this.buildTokenChoices(this.currentCampaign));
@@ -462,14 +479,14 @@ export class VttBoard {
       }
       this.acceptRemoteEncounter(status, !this.sharingReady());
       if (sheetsChanged && this.encounterShared()) this.scheduleSharing(true);
-    } catch { this.sharingMessage.set('No se puede sincronizar el encuentro. Los cambios locales se conservan; se reintentará automáticamente.'); }
+    } catch { if (epoch === this.syncEpoch) this.sharingMessage.set('No se puede sincronizar el encuentro. Los cambios locales se conservan; se reintentará automáticamente.'); }
     finally { this.syncing = false; }
   }
 
-  private preserveConflict(): void {
-    const raw = localStorage.getItem(this.storageKey);
+  private preserveConflict(boardKey = this.storageKey): void {
+    const raw = localStorage.getItem(boardKey);
     if (!raw) return;
-    const key = `la-carta-sellada:encounter-conflict:${this.storageKey}`;
+    const key = `la-carta-sellada:encounter-conflict:${boardKey}`;
     const previous = JSON.parse(localStorage.getItem(key) ?? '[]') as { at: string; state: unknown }[];
     previous.push({ at: new Date().toISOString(), state: JSON.parse(raw) });
     localStorage.setItem(key, JSON.stringify(previous));
@@ -488,6 +505,10 @@ export class VttBoard {
       return;
     }
     if (status.changed === false) return;
+    if (this.unreadableBoard) {
+      this.sharingMessage.set('No se puede sincronizar sin leer el guardado local. Se conserva la versión compartida.');
+      return;
+    }
     const different = (status.revision ?? 0) !== this.sharingRevision || initial || this.sharingRevision < 0;
     if (!different) return;
     clearTimeout(this.sharingTimer); this.sharingGeneration++;
@@ -502,7 +523,15 @@ export class VttBoard {
     }
     this.sharingRevision = status.revision ?? 0; this.sharingDirty = false; this.pendingAck = undefined;
     if (status.pendingCommand) this.applyPlayerCommand(status.pendingCommand);
-    else if (!status.state && initial) this.scheduleSharing(true);
+    else if (initial && !this.visionStorageBlocked) {
+      // La caché puede estar al día al reabrir el mapa aunque se haya vinculado
+      // un jugador después de generar las imágenes. Los tableros antiguos no llevan revisión.
+      const staleViews = status.sheetRevision !== undefined &&
+        status.sheetRevision !== status.state?.publishedSheetRevision &&
+        this.currentCampaign && status.sheetRevision === this.publisher?.sheetRevision(this.currentCampaign.id) &&
+        this.tokens().some(token => token.actorId.startsWith('player:'));
+      if (!status.state || staleViews) this.scheduleSharing(true);
+    }
   }
 
   private applyRemoteBoard(state: LiveBoardState): void {
@@ -515,8 +544,8 @@ export class VttBoard {
       this.layers.set(structuredClone(state.layers)); this.activeTurnId.set(state.activeTurnId);
       this.combat.restore(state.combat); this.resetUnarmedForm(); this.selectedTokenIds.set([]);
       this.recordExploration(this.tokens());
-      localStorage.setItem(this.storageKey, JSON.stringify({ ...state, combat: this.combat.serialized(), vision: this.vision(), zoom: this.zoom() }));
-      this.visionStorageBlocked = false; this.saveStatus.set('Sincronizado');
+      this.visionStorageBlocked = false;
+      this.saveLocalBoard({ ...state, combat: this.combat.serialized(), vision: this.vision(), zoom: this.zoom() }, 'Sincronizado');
     } finally { this.applyingRemote = false; }
   }
 
@@ -768,9 +797,10 @@ export class VttBoard {
   private sharingSnapshot(): SharingSnapshot | undefined {
     if (!this.currentCampaign || !this.sharingEntry || this.visionStorageBlocked) return undefined;
     const state = this.captureBoardState();
+    const sheetRevision = this.publisher?.sheetRevision(this.currentCampaign.id) ?? 0;
     return {
-      revision: this.sharingRevision, state, controls: this.playerControls(state.tokens), ack: this.pendingAck,
-      sheetRevision: this.publisher?.sheetRevision(this.currentCampaign.id) ?? 0,
+      revision: this.sharingRevision, state: { ...state, publishedSheetRevision: sheetRevision },
+      controls: this.playerControls(state.tokens), ack: this.pendingAck, sheetRevision,
       title: this.sharingEntry.name, mapUrl: this.sharingEntry.mapUrl, vision: structuredClone(this.vision()),
       tokens: state.tokens,
       fog: structuredClone(this.fogRects()), profiles: structuredClone(this.tokenVisionProfiles()),
@@ -781,7 +811,7 @@ export class VttBoard {
   private leaveSharedBoard(): void {
     clearTimeout(this.sharingTimer); this.sharingGeneration++; this.syncEpoch++;
     const publisher = this.publisher, campaign = this.currentCampaign?.id, key = this.storageKey;
-    if (!publisher || !campaign || !this.sharingReady() || !this.encounterShared()) return;
+    if (!publisher || !campaign || !this.sharingReady() || !this.encounterShared() || this.unreadableBoard) return;
     const snapshot = this.sharingSnapshot();
     // Captura final inmutable: salir antes del debounce no deja una vista anterior sin niebla.
     // Si no puede actualizarse, retira la publicación y conserva el guardado local.
@@ -792,7 +822,7 @@ export class VttBoard {
         if (ownPublication && ownPublication.base === snapshot.revision) snapshot.revision = ownPublication.revision;
         await publisher.publish(campaign, key, snapshot, () => true);
       } catch (error) {
-        if (error instanceof HttpErrorResponse && error.status === 409) this.preserveConflict();
+        if (error instanceof HttpErrorResponse && error.status === 409) this.preserveConflict(key);
         else await publisher.unshare(campaign, key, snapshot?.revision ?? 0);
       }
     }).catch(() => { /* El guardado local se conserva si tampoco hay conexión para retirar. */ });
@@ -811,11 +841,13 @@ export class VttBoard {
         const current = (): boolean => generation === this.sharingGeneration;
         try {
           this.sharingBusy = true;
+          let hasRecipients = false;
           if (!this.encounterShared()) await publisher.unshare(campaign.id, this.storageKey);
           else {
             if (this.visionStorageBlocked) throw new Error('Datos de visión no válidos.');
             const snapshot = this.sharingSnapshot();
             if (!snapshot) throw new Error('Visión sin confirmar.');
+            hasRecipients = snapshot.tokens.some(token => token.actorId.startsWith('player:') && snapshot.actors.includes(token.actorId.slice(7)));
             const key = this.storageKey;
             const published = await publisher.publish(campaign.id, key, snapshot, current);
             if (published) {
@@ -824,8 +856,11 @@ export class VttBoard {
             }
             if (current()) { if (!published) this.sharingRevision++; this.sharingDirty = false; this.pendingAck = undefined; }
           }
-          if (current()) this.sharingMessage.set(this.encounterShared() ? 'Encuentro compartido y actualizado.' : 'Encuentro retirado de jugadores.');
+          if (current()) this.sharingMessage.set(this.encounterShared()
+            ? (hasRecipients ? 'Encuentro compartido y actualizado.' : 'Ningún jugador puede ver este encuentro todavía. Añade al mapa una ficha de PJ vinculada a un jugador.')
+            : 'Encuentro retirado de jugadores.');
         } catch (error) {
+          if (!current()) return;
           if (error instanceof HttpErrorResponse && error.status === 409) this.preserveConflict();
           this.sharingRevision = -1;
           if (current()) this.sharingMessage.set('No se pudo actualizar el encuentro compartido. Reintenta; si las fichas han cambiado, recarga el tablero.');
@@ -1100,6 +1135,7 @@ export class VttBoard {
   protected addToken(choice: TokenChoice): void {
     if (this.visionPreview()) return;
     if (this.combat.busy()) return;
+    this.setMode('select');
     const existing = this.tokens().length;
     const x = ((existing % 10) + 1) * this.gridSize;
     const y = (Math.floor(existing / 10) + 1) * this.gridSize;
@@ -1186,7 +1222,7 @@ export class VttBoard {
     const combatState = this.combat.state();
     const canRepositionRoute = this.repositioning() && !!combatState.route && !combatState.pending && !combatState.unarmed && !combatState.queue.length && !this.combat.saving() && !this.combat.error();
     if (this.combat.busy() && !canRepositionRoute) { event.stopPropagation(); return; }
-    if (this.mode() !== 'select' || event.button !== 0 || this.interactionPointerId !== undefined) return;
+    if ((this.mode() !== 'select' && this.mode() !== 'pan') || event.button !== 0 || this.interactionPointerId !== undefined) return;
     event.stopPropagation();
     const point = this.boardPoint(event);
     if (!point) return;
@@ -1551,6 +1587,7 @@ export class VttBoard {
       const point = this.boardPoint(event);
       if (point) this.moveTokenSelection(drag, point, true);
       this.tokenDrag = undefined;
+      this.releasePointer();
       if (drag.moved) {
         this.lastTokenClickId = this.doubleClickTokenId = undefined;
         this.finishDirectorDrag(drag);
@@ -1559,7 +1596,6 @@ export class VttBoard {
         this.lastTokenClickId = drag.clickedId;
         if (drag.collapseOnClick) this.selectedTokenIds.set([drag.clickedId]);
       }
-      this.releasePointer();
       return;
     }
     if (this.selectionStart) {
@@ -1651,11 +1687,13 @@ export class VttBoard {
   protected resetBoard(): void {
     if (this.combat.busy()) return;
     if (!window.confirm('¿Restablecer tokens, niebla y turnos de este mapa?')) return;
+    this.unreadableBoard = false;
     this.visionStorageBlocked = false;
     this.vision.set(emptyBoardVision());
     this.closeTokenSheet();
     this.combat.restore(undefined);
-    this.cancelInteraction();
+    this.cancelInteraction(); this.cancelAttack();
+    this.measureLine.set(undefined); this.repositioning.set(false);
     this.tokens.set([]);
     this.fogRects.set([]);
     this.selectedTokenIds.set([]);
@@ -2015,20 +2053,28 @@ export class VttBoard {
     this.persist();
   }
 
+  private clearStoredState(): void {
+    this.vision.set(emptyBoardVision());
+    this.combat.restore(undefined); this.resetUnarmedForm();
+    this.activeTurnId.set(undefined);
+    this.tokens.set([]);
+    this.fogRects.set([]);
+    this.layers.set({ grid: false, fog: true, tokens: true, labels: true });
+    this.zoom.set(0.65);
+  }
+
   private loadState(): boolean {
     this.saveStatus.set('Guardado');
     this.visionStorageBlocked = false;
-    this.vision.set(emptyBoardVision());
-    const raw = localStorage.getItem(this.storageKey);
-    if (!raw) {
-      this.combat.restore(undefined);
-      this.activeTurnId.set(undefined);
-      this.tokens.set([]);
-      this.fogRects.set([]);
-      return false;
-    }
+    this.unreadableBoard = false;
+    this.clearStoredState();
     try {
+      const raw = localStorage.getItem(this.storageKey);
+      if (raw === null) return false;
       const state = JSON.parse(raw) as StoredBoardState;
+      if (!Array.isArray(state.tokens) || (state.fogRects !== undefined && !Array.isArray(state.fogRects))) {
+        throw new Error('Tablero no válido');
+      }
       const choiceImages = new Map(
         this.tokenChoices().map((choice) => [choice.id, choice.image])
       );
@@ -2060,17 +2106,16 @@ export class VttBoard {
       if (this.combat.state().started || this.combat.error()) this.sidebarTab.set('turns');
       return true;
     } catch {
-      localStorage.removeItem(this.storageKey);
+      this.clearStoredState();
+      this.unreadableBoard = true;
+      this.visionStorageBlocked = true;
+      this.saveStatus.set('No se pudo leer este tablero. Se conserva el original. Los cambios no se guardarán.');
       return false;
     }
   }
 
   private persist(): void {
-    if (!this.storageKey) return;
-    if (this.visionStorageBlocked) {
-      this.saveStatus.set('Visión no válida o de otra versión. Se conserva el guardado original; los cambios de este tablero no se guardarán.');
-      return;
-    }
+    if (!this.storageKey || this.visionStorageBlocked) return;
     this.combat.reconcileGrapples();
     this.saveStatus.set('Guardando');
     // Otras acciones pueden guardar durante un gesto: las posiciones provisionales
@@ -2089,9 +2134,17 @@ export class VttBoard {
       zoom: this.zoom(),
       activeTurnId: this.activeTurnId(),
     };
-    localStorage.setItem(this.storageKey, JSON.stringify(state));
-    this.saveStatus.set('Guardado');
+    this.saveLocalBoard(state, 'Guardado');
     this.scheduleSharing();
+  }
+
+  private saveLocalBoard(state: StoredBoardState, message: string): void {
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(state));
+      this.saveStatus.set(message);
+    } catch {
+      this.saveStatus.set('No se pudo guardar en este navegador. Revisa el espacio disponible antes de cerrar.');
+    }
   }
 
   private recordExploration(tokens: BoardToken[]): void {

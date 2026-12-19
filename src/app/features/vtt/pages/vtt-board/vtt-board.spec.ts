@@ -44,6 +44,7 @@ describe('Multiselección de fichas en VTT', () => {
   let board: Harness;
   let map: HTMLElement;
   let routeParams: BehaviorSubject<ReturnType<typeof params>>;
+  let queryParams: BehaviorSubject<ReturnType<typeof params>>;
   let previous: Map<string, string | null>;
   let sheets: CharacterSheetsService;
   let publisher: jasmine.SpyObj<EncounterSharingService>;
@@ -52,6 +53,7 @@ describe('Multiselección de fichas en VTT', () => {
     previous = new Map([key(), key('other-selection-test')].map((k) => [k, localStorage.getItem(k)]));
     previous.forEach((_, k) => localStorage.removeItem(k));
     routeParams = new BehaviorSubject(params());
+    queryParams = new BehaviorSubject(convertToParamMap({ run: 'spec' }));
     publisher = jasmine.createSpyObj<EncounterSharingService>('publisher', ['status', 'publish', 'unshare', 'sheetRevision']);
     publisher.sheetRevision.and.returnValue(0);
     publisher.status.and.resolveTo({ shared: false }); publisher.publish.and.resolveTo(); publisher.unshare.and.resolveTo({});
@@ -65,7 +67,8 @@ describe('Multiselección de fichas en VTT', () => {
         return { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, value: string) => values.set(k, value) };
       })() },
       { provide: ActivatedRoute, useValue: {
-        paramMap: routeParams, snapshot: { queryParamMap: convertToParamMap({ run: 'spec' }) },
+        paramMap: routeParams, queryParamMap: queryParams,
+        snapshot: { get paramMap() { return routeParams.value; }, queryParamMap: queryParams.value },
       } },
     ] });
     sheets = TestBed.inject(CharacterSheetsService);
@@ -87,6 +90,139 @@ describe('Multiselección de fichas en VTT', () => {
   });
 
   const button = (id: string): HTMLElement => fixture.nativeElement.querySelector(`.vtt-token[aria-label="${id}"]`);
+  it('Mover arrastra y guarda fichas sin combate y sigue desplazando el fondo', () => {
+    const view = fixture.componentInstance as any;
+    const move = [...fixture.nativeElement.querySelectorAll('.tool-group button') as NodeListOf<HTMLButtonElement>]
+      .find(button => button.textContent?.includes('Mover'))!;
+    move.click(); fixture.detectChanges();
+    expect(view.mode()).toBe('pan');
+    pointer(button('A'), 'pointerdown', GRID * 2 + 5, GRID * 2 + 5);
+    pointer(map, 'pointermove', GRID * 5 + 5, GRID * 4 + 5);
+    pointer(map, 'pointerup', GRID * 5 + 5, GRID * 4 + 5);
+    expect(board.tokens()[0].x).toBeCloseTo(GRID * 5);
+    expect(JSON.parse(localStorage.getItem(key())!).tokens[0].y).toBeCloseTo(GRID * 4);
+    pointer(map, 'pointerdown', 700, 500);
+    expect(view.panStart).toBeDefined();
+    pointer(map, 'pointerup', 650, 400);
+    expect(view.panStart).toBeUndefined();
+  });
+
+  it('no mueve fichas en la previsualización, aunque el modo sea Mover', () => {
+    const view = confirmedPreview(); view.toggleVisionPreview(); fixture.detectChanges();
+    expect(view.mode()).toBe('pan');
+    pointer(button('A'), 'pointerdown', GRID * 2 + 5, GRID * 2 + 5);
+    pointer(map, 'pointerup', GRID * 5 + 5, GRID * 4 + 5);
+    expect(board.tokens()[0].x).toBeCloseTo(GRID * 2);
+  });
+
+  it('al añadir una ficha con la regla activa permite colocarla enseguida', () => {
+    const view = fixture.componentInstance as any;
+    view.setMode('measure'); view.addToken(view.tokenChoices()[0]); fixture.detectChanges();
+    const added = board.tokens().at(-1)!;
+    pointer(button(added.name), 'pointerdown', added.x + 5, added.y + 5);
+    pointer(map, 'pointerup', added.x + 5, added.y + GRID + 5);
+    expect(board.tokens().at(-1)!.y).toBeCloseTo(added.y + GRID);
+  });
+
+  it('un guardado sin espacio avisa y permite volver a arrastrar sin recargar', () => {
+    const view = fixture.componentInstance as any;
+    const save = spyOn(localStorage, 'setItem').and.throwError('Sin espacio');
+    pointer(button('A'), 'pointerdown', GRID * 2 + 5, GRID * 2 + 5);
+    pointer(map, 'pointerup', GRID * 3 + 5, GRID * 2 + 5);
+    expect(view.saveStatus()).toContain('No se pudo guardar');
+    save.and.callThrough();
+    pointer(button('A'), 'pointerdown', GRID * 3 + 5, GRID * 2 + 5);
+    pointer(map, 'pointerup', GRID * 4 + 5, GRID * 2 + 5);
+    expect(view.saveStatus()).toBe('Guardado');
+    expect(JSON.parse(localStorage.getItem(key())!).tokens[0].x).toBeCloseTo(GRID * 4);
+  });
+
+  it('actualiza una publicación anterior al vínculo al abrir el tablero con las fichas ya al día', async () => {
+    const view = fixture.componentInstance as any;
+    sheets.savePlayer({ ...playerSheet(), id: 'hero', playerIds: ['u'] }, 'create');
+    actorFor('A', 'player:hero');
+    publisher.sheetRevision.and.returnValue(8);
+    const state = view.captureBoardState();
+    publisher.status.and.resolveTo({ shared: true, revision: 4, sheetRevision: 8, state });
+    localStorage.setItem(key(), JSON.stringify(state));
+    routeParams.next(params()); await fixture.whenStable();
+    await new Promise(resolve => setTimeout(resolve, 20)); await view.sharingChain;
+    expect(publisher.publish).toHaveBeenCalledTimes(1);
+    const snapshot = publisher.publish.calls.mostRecent()?.args[2];
+    expect(snapshot?.actors).toEqual(['hero']);
+    expect(snapshot?.revision).toBe(4);
+    expect(snapshot?.sheetRevision).toBe(8);
+    expect(snapshot?.controls?.['A']).toBeDefined();
+    view.encounterShared.set(false);
+  });
+
+  it('no publica tableros privados ni repite una publicación que ya refleja las fichas', async () => {
+    const view = fixture.componentInstance as any;
+    sheets.savePlayer({ ...playerSheet(), id: 'hero', playerIds: ['u'] }, 'create');
+    actorFor('A', 'player:hero'); publisher.sheetRevision.and.returnValue(8);
+    const state = { ...view.captureBoardState(), publishedSheetRevision: 8 };
+    view.acceptRemoteEncounter({ shared: false, revision: 1, sheetRevision: 8 }, true);
+    expect(view.encounterShared()).toBeFalse();
+    view.acceptRemoteEncounter({ shared: true, revision: 2, sheetRevision: 8, state }, true);
+    await new Promise(resolve => setTimeout(resolve, 20)); await view.sharingChain;
+    expect(publisher.publish).not.toHaveBeenCalled();
+    view.encounterShared.set(false);
+  });
+
+  it('al cambiar una vinculación actualiza una sola vez y registra la revisión enviada', async () => {
+    const view = fixture.componentInstance as any;
+    sheets.savePlayer({ ...playerSheet(), id: 'hero', playerIds: ['u'] }, 'create');
+    actorFor('A', 'player:hero');
+    publisher.sheetRevision.and.returnValue(11);
+    const state = { ...view.captureBoardState(), publishedSheetRevision: 10 };
+    view.acceptRemoteEncounter({ shared: true, revision: 6, sheetRevision: 11, state }, true);
+    await new Promise(resolve => setTimeout(resolve, 20)); await view.sharingChain;
+    expect(publisher.publish).toHaveBeenCalledTimes(1);
+    const sent = publisher.publish.calls.mostRecent().args[2];
+    expect(sent.state?.publishedSheetRevision).toBe(11);
+    view.acceptRemoteEncounter({ shared: true, revision: 7, sheetRevision: 11, state: sent.state }, true);
+    await new Promise(resolve => setTimeout(resolve, 20)); await view.sharingChain;
+    expect(publisher.publish).toHaveBeenCalledTimes(1);
+    view.encounterShared.set(false);
+  });
+
+  it('una consulta ajena a la partida no cancela un arrastre', () => {
+    pointer(button('A'), 'pointerdown', GRID * 2 + 5, GRID * 2 + 5);
+    queryParams.next(convertToParamMap({ run: 'spec', panel: 'fichas' }));
+    pointer(map, 'pointerup', GRID * 3 + 5, GRID * 2 + 5);
+    expect(board.tokens()[0].x).toBeCloseTo(GRID * 3);
+  });
+
+  it('no sobrescribe ni mezcla un tablero ilegible al cambiar de campaña', async () => {
+    const view = fixture.componentInstance as any;
+    view.measureLine.set({ x1: 1, y1: 2, x2: 3, y2: 4 }); view.toggleLayer('tokens');
+    const other = key('other-selection-test'), raw = '{"tokens":[';
+    localStorage.setItem(other, raw);
+    routeParams.next(params('other-selection-test')); fixture.detectChanges(); await fixture.whenStable();
+    expect(board.tokens()).toEqual([]); expect(view.layers().tokens).toBeTrue();
+    expect(view.measureLine()).toBeUndefined();
+    view.persist(); expect(localStorage.getItem(other)).toBe(raw);
+    expect(view.saveStatus()).toContain('conserva');
+    expect(view.sharingSnapshot()).toBeUndefined();
+  });
+
+  it('al cambiar solo de grupo o partida abre la clave correcta y conserva las demás', async () => {
+    const view = fixture.componentInstance as any;
+    view.persist();
+    const original = localStorage.getItem(key());
+    const route = TestBed.inject(ActivatedRoute);
+    for (const [group, run] of [['sur', 'spec'], ['sur', 'otro'], ['norte', 'otro']]) {
+      const expected = key().replace(':spec', `:${group}:${run}`);
+      previous.set(expected, localStorage.getItem(expected)); localStorage.removeItem(expected);
+      const query = convertToParamMap({ run, group });
+      (route.snapshot as any).queryParamMap = query;
+      queryParams.next(query); fixture.detectChanges(); await fixture.whenStable();
+      expect(view.storageKey).toBe(expected); expect(board.tokens()).toEqual([]);
+      view.persist(); expect(localStorage.getItem(expected)).not.toBeNull();
+      expect(localStorage.getItem(key())).toBe(original);
+    }
+  });
+
   it('adopta movimientos remotos sin republicarlos y conserva cambios locales en conflicto', () => {
     const view = fixture.componentInstance as any;
     view.persist(); view.sharingDirty = true;

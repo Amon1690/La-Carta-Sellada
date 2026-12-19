@@ -21,7 +21,7 @@
           ><span aria-hidden="true">↖</span><b>Seleccionar</b></button>
           <button
             type="button"
-            title="Desplazar el tablero"
+            title="Arrastra el fondo para desplazar el tablero o una ficha para moverla"
             [class.active]="mode() === 'pan'"
             [attr.aria-pressed]="mode() === 'pan'"
             (click)="setMode('pan')"
